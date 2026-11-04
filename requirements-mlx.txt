@@ -1,0 +1,7 @@
+# Isolated Apple Silicon model environment; no PyTorch needed for Qwen.
+mlx-audio==0.6.4
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+python-multipart>=0.0.20,<1
+soundfile>=0.13,<1
+
