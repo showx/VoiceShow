@@ -1,1 +1,1 @@
-"""Optional local model workers, kept separate from the lightweight experiment API."""
+"""Local inference workers managed by the VoiceShow desktop app."""

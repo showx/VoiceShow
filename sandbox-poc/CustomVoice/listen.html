@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VoiceShow · CustomVoice 试听对比</title>
+<style>
+:root{font:15px/1.5 system-ui,sans-serif;color:#262721;background:#f8f7f3;--accent:#b13f10;--line:#dfdfd9}
+body{margin:0}main{margin:auto;padding:32px 4vw 150px;max-width:920px}
+header,footer>div,section{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{margin-bottom:24px}strong{font-size:20px;font-weight:720;letter-spacing:-.6px}
+strong span{font-weight:400;color:#73756e}h1{font-size:27px;margin:0}p{color:#61635b;margin:.6em 0 1em}
+button,select{font:inherit;border:1px solid var(--line);border-radius:9px;background:white;color:inherit;cursor:pointer;padding:6px 12px}
+button{border-color:transparent;font-variant-numeric:tabular-nums;white-space:nowrap}
+button:hover{background:#fce6d9;color:var(--accent)}button.playing{color:white;background:var(--accent)}
+article{overflow:auto;background:white;border-radius:14px;border:1px solid var(--line)}
+table{width:100%;text-align:center;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td,th{padding:5px;border-bottom:1px solid #eeeee9}thead th{padding-block:10px;background:#eeeee9;font-size:14px}
+thead button{font-weight:600;background:none}tbody th{text-align:left;padding-left:10px}tbody th button{font-weight:600}
+tbody tr:last-child>*{border:0}td:last-child{color:#696b63;font-size:13px}td button{width:100%}
+ol{columns:2;column-gap:36px;padding-left:24px;font-size:14px}li{padding:4px;break-inside:avoid}li::marker{color:var(--accent);font-weight:600}
+footer{background:white;position:fixed;bottom:0;inset-inline:0;border-top:1px solid var(--line);padding:16px 4vw}
+footer>div{max-width:920px;margin:auto}#now{flex:1;min-width:245px;font-size:14px}#name{font-weight:650;color:var(--accent)}
+audio{flex:1;min-width:230px;width:100%;height:40px}aside{font-size:13px}a{color:var(--accent);margin-right:1em}
+@media(max-width:700px){ol{columns:1}main{padding:18px 3vw 165px}header{margin-bottom:12px}td,th{padding:4px}h1{font-size:22px}}
+</style>
+<main>
+<header><strong>VoiceShow <span>· CustomVoice</span></strong><label>随机种子　<select id="seed" aria-label="随机种子"></select></label></header>
+<h1>同一个人，换一段文案听听</h1>
+<p>点击音色名，连续听同一音色读四段话。点击列标题，听九个音色读同一句。单格可直接试听。</p>
+<article><table><thead><tr id="headers"><th>音色</th></tr></thead><tbody id="rows"></tbody></table></article>
+<ol id="scripts"></ol>
+<aside><b id="summary"></b>
+<p>相似度为说话人向量的平均余弦值，按相同种子配对后汇总两个种子，越大表示越相近。匹配时合并两组种子作为参照。Dylan 和 Eric 分别使用北京话和四川话。自动听写可能有误，分值不能代替人耳判断。</p>
+<p id="caveat"></p>
+<a href="vivian-four.wav">Vivian 四段连听</a><a href="nine-voices.wav">九音色连听</a>
+<a href="report.json">生成记录</a><a href="voices.json">相似度明细</a></aside>
+</main>
+<footer><div><div id="now"><div id="name">选择一条样音</div><div id="line">本地播放 · 24 kHz WAV</div><small id="heard"></small></div>
+<audio controls id="audio" preload="none"></audio></div></footer>
+<script>
+const data = /* data */null;
+const el = id => document.getElementById(id);
+const player = el("audio");
+const seed = el("seed");
+let queue = [];
+const table = [];
+const display = i => data.voices[i] === "Base" ? "Base 对照" : data.voices[i].replaceAll("_", " ");
+const current = (i, j) => data.clips[seed.value][i][j];
+function element(parent, tag, text) {
+  const child = document.createElement(tag);
+  if (text) child.textContent = text;
+  parent.append(child);
+  return child;
+}
+function button(parent, text, entries) {
+  const b = element(parent, "button", text);
+  b.onclick = () => { queue = entries.slice(); next(); };
+  return b;
+}
+function clearActive() {
+  document.querySelector(".playing")?.classList.remove("playing");
+}
+function next() {
+  clearActive();
+  if (!queue.length) return;
+  const [i,j] = queue.shift();
+  table[i][j].classList.add("playing");
+  el("name").textContent = display(i) + " · 文案 " + (j+1) + " · 种子 " + seed.value;
+  el("line").textContent = data.texts[j];
+  player.src = current(i, j).file;
+  const transcript = data.transcripts[current(i, j).file];
+  el("heard").textContent = transcript ? "自动听写　" + transcript : "";
+  player.play().catch(e => { if (e.name !== "AbortError") el("line").textContent = "请检查样音文件，或点击下方播放键。"; });
+}
+player.onended = next;
+data.seeds.forEach(s => element(seed, "option", String(s)));
+const labels = ["旁白", "教程", "对话", "播报"];
+data.texts.forEach((text,j) => {
+  element(el("scripts"), "li", text);
+  button(element(el("headers"), "th"), (j+1) + " " + labels[j] + " ▶", data.voices.slice(0,9).map((_,i) => [i,j]));
+});
+element(el("headers"), "th", "跨文案相似度");
+data.voices.forEach((_,i) => {
+  const row = element(el("rows"), "tr");
+  button(element(row, "th"), display(i) + " ▶", data.texts.map((_,j) => [i,j]));
+  table.push(data.texts.map((_,j) => {
+    const b = button(element(row, "td"), "", [[i,j]]);
+    b.setAttribute("aria-label", display(i) + " · " + labels[j]);
+    return b;
+  }));
+  element(row, "td", data.similarity[i].toFixed(3));
+});
+seed.onchange = () => {
+  player.pause(); player.removeAttribute("src"); player.load(); queue = []; clearActive();
+  el("name").textContent = "选择一条样音";
+  el("line").textContent = "本地播放 · 24 kHz WAV";
+  el("heard").textContent = "";
+  table.forEach((row,i) => row.forEach((b,j) => b.textContent = "▶  " + current(i,j).audioSeconds.toFixed(2) + " 秒"));
+};
+seed.onchange();
+el("summary").textContent = "同音色换文案 " + data.same.toFixed(3) + "　·　同文案换音色 " + data.different.toFixed(3) +
+  "　·　排除相同文案后匹配正确 " + data.matches + " / 72";
+el("caveat").textContent = data.caveat;
+</script>
+</html>

@@ -1,15 +1,16 @@
 # VoiceShow
 
-**面向 Apple Silicon 的本地声音克隆与对比评测工作台。**
+**在 Mac 上把文案变成旁白和字幕，也能克隆声音、对比模型。**
 
-VoiceShow 将参考声音管理、多模型生成、盲听评分和实验记录整合到一个桌面应用中，帮助你在相同输入下比较不同模型，选择适合目标场景的声音克隆方案。
+打开 VoiceShow，粘贴一段短视频文案，选择系统声音，就能生成一条 WAV 旁白和一份时间对齐的 SRT 字幕。也可以用自己的录音配音，在实验工作台对比多个模型的效果。
 
-应用使用 Rust + Tauri 2 构建，内置 React 界面与 Python 推理环境。双击 `VoiceShow.app` 即可使用，模型进程由应用统一管理，无需单独启动前端、后端或模型服务。
+双击 `VoiceShow.app` 即可打开独立的 macOS 窗口。应用内置界面和推理环境，自动管理模型进程，无需打开浏览器、配置端口或另起服务。
 
 [快速开始](#快速开始) · [支持的模型](#支持的模型) · [评测方法](#评测方法) · [源码构建](#源码构建) · [常见问题](#常见问题)
 
 ## 核心能力
 
+- **文案配音**：粘贴文字或导入 TXT，按句子或换行分段，调节语速与段间停顿。点击字幕即可从该句试听，整条旁白和字幕可分别导出。
 - **参考声音管理**：导入音频、预览试听、维护逐字转录；统一转换为单声道 24 kHz PCM WAV。
 - **多模型对比**：用同一段参考声音和测试文本，对比 Qwen3-TTS 0.6B、1.7B，并可扩展 F5-TTS。
 - **批量实验**：组合模型、文本和重复次数，串行生成音频，记录随机种子、语速、时长、耗时与 RTF。
@@ -17,7 +18,7 @@ VoiceShow 将参考声音管理、多模型生成、盲听评分和实验记录�
 - **实验留档**：保存参考音频副本、转录、生成参数、音频结果和评分，通过系统保存窗口导出 CSV。
 - **本机运行**：Rust 管理 SQLite、任务队列和模型生命周期，支持取消实验、释放模型内存及退出清理。
 
-当前功能聚焦参考音频驱动的克隆推理与人工听评，尚未包含模型训练、微调或自动质量评测。
+目前尚未包含模型训练、微调或自动质量评测。
 
 ## 快速开始
 
@@ -28,18 +29,30 @@ VoiceShow 将参考声音管理、多模型生成、盲听评分和实验记录�
 | 设备 | Apple Silicon Mac（arm64） |
 | 操作系统 | 当前内置 MLX 运行环境要求 macOS 26 或更高；已在 macOS 26.4.1 验证 |
 | 运行环境 | 完整应用包内置 Python、MLX 和 FFmpeg，日常使用无需安装 Node.js 或 Rust |
-| 模型权重 | 首次使用时从 Hugging Face 下载；已有缓存可复用，权重独立于应用包存放 |
+| 模型权重 | 系统声音无需克隆模型。首次使用克隆模型时从 Hugging Face 下载权重，已有缓存可复用 |
 | 内存与磁盘 | 需求取决于模型及已加载的权重数量；可先用 0.6B 建立基线，再测试 1.7B |
 
 当前构建面向 Apple Silicon；Intel Mac、Windows、Linux 以及更早 macOS 版本尚未完成发布验证。
 
-### 完成第一组实验
+### 制作第一条旁白
 
 已安装的应用位于 `~/Applications/VoiceShow.app`，可在 Finder 中双击打开，也可运行：
 
 ```bash
 open ~/Applications/VoiceShow.app
 ```
+
+1. 在「文案配音」中使用示例，或粘贴文案、导入 UTF-8 编码的 TXT 文件。
+2. 在「字幕预览」检查分段。默认按句末标点和换行分段。想自己控制每条字幕的长度，选「按换行分段」，每行写一条。
+3. 选择声音，按需调整语速和段间停顿。系统声音有普通话、粤语、台湾华语和美式英语，依赖本机安装的音色。使用「我的声音」时，先录制或上传本人或已获授权的声音并填写逐字转录，再选克隆模型。
+4. 点击 **生成配音**，编辑文案时也可以按 `⌘ Enter`。生成后在「配音记录」中播放整条音频，拖动波形或点击字幕可以定位。分别点 **导出 WAV** 和 **导出 SRT**，在剪辑软件中把两份文件放在同一起点。
+5. 修改旧稿时，在记录下拉框选中配音，点「用这份文案」。重新生成会新增一条记录，原来的音频仍可导出。
+
+每次最多 60 段，每段不超过 500 字，合计不超过 3,000 字。段间额外停顿可设为 0–2 秒，首尾不补静音。每段对应一条字幕，时间按音频采样帧计算，精度为毫秒。字幕使用输入文案，不做语音识别或逐字对齐。所有段落完成后可导出，整条 WAV 上限为 64 MiB。
+
+### 完成第一组实验
+
+在侧栏切换到「实验工作台」，即可用同一份素材比较不同克隆模型。配音记录与实验记录分开显示。
 
 1. **添加参考声音**：使用本人或已获授权的声音，建议选择 5–10 秒清晰单人录音，并逐字填写音频中的内容。
 2. **输入测试文本**：每行一条，也可从内置测试句库选择日常对话、长句、数字、绕口令或中英混合文本。
@@ -110,14 +123,14 @@ Qwen 使用支持参考音频克隆的 **Base 4bit** 权重：
 
 ```text
 ~/Library/Application Support/com.voiceshow.desktop/
-├── voiceshow.sqlite3    # 参考声音、实验参数、运行状态与评分
+├── voiceshow.sqlite3    # 参考声音、配音与实验记录、运行状态与评分
 ├── audio/
 │   ├── samples/         # 标准化参考音频
-│   └── experiments/     # 每次实验的参考副本与生成音频
+│   └── experiments/     # 配音片段、实验结果与克隆用的参考副本
 └── logs/                # 各模型工作进程日志
 ```
 
-声音、转录、生成结果和评分在本机处理与保存。模型下载需要网络连接，克隆推理使用本机模型。Qwen 权重默认复用 `~/.cache/huggingface/` 中的缓存，不随 `.app` 重复打包；底层缓存位置可受 `HF_HOME` 等 Hugging Face 环境变量影响。
+桌面版的声音、转录、生成结果和评分在本机处理与保存。配音草稿保存在当前 WebView 的本地存储中，独立于数据库。完成的配音使用已保存的分段音频重新拼接，再次试听和导出无需调用模型。模型下载需要网络连接，克隆推理使用本机模型。Qwen 权重默认复用 `~/.cache/huggingface/` 中的缓存，不随 `.app` 重复打包；底层缓存位置可受 `HF_HOME` 等 Hugging Face 环境变量影响。
 
 备份前先退出应用，再复制整个数据目录，保留数据库和对应音频。单独导出的 CSV 包含实验参数、运行指标和听评结果，音频文件仍位于数据目录中。
 
@@ -143,6 +156,7 @@ VOICESHOW_DATA_DIR="$HOME/VoiceShowData" \
 ```mermaid
 flowchart LR
     UI[内置 React 界面] <-->|Tauri IPC| Core[Rust 桌面核心]
+    Core --> Say[macOS 系统语音] --> FFmpeg
     Core <--> DB[(SQLite 与本地音频)]
     Core <-->|stdin / stdout JSONL| Worker[Python 模型工作进程]
     Worker --> Qwen[Qwen3-TTS / MLX]
@@ -151,7 +165,7 @@ flowchart LR
 ```
 
 - **Rust**：负责窗口与原生保存对话框、数据持久化、音频校验、串行任务队列、评分导出及进程回收。
-- **React + TypeScript**：构建后作为静态资源嵌入应用，通过 Tauri IPC 调用 Rust。
+- **React + TypeScript**：构建后作为静态资源嵌入应用，通过 Tauri IPC 调用 Rust，按采样帧拼接配音并生成 SRT。
 - **Python**：复用 MLX Audio / F5-TTS 的推理实现，通过标准输入输出与 Rust 通信。
 - **FFmpeg**：负责参考音频标准化与输出语速处理，连同所需动态库打包进应用。
 
@@ -165,7 +179,7 @@ flowchart LR
 
 | 依赖 | 说明 |
 | --- | --- |
-| Node.js | 建议 22 或更高，用于界面构建与 Tauri CLI |
+| Node.js | 建议 22.18 或更高，用于界面构建、测试与 Tauri CLI |
 | Rust / Cargo | 稳定版工具链，用于编译桌面核心 |
 | Xcode Command Line Tools | 提供编译及打包所需的系统工具 |
 | Python 3.11 / uv | 推荐由 uv 管理独立解释器；当前可迁移运行环境按此方式构建验证 |
@@ -184,13 +198,12 @@ uv python install 3.11
 
 # 安装锁定的 JavaScript 依赖与 Qwen 推理环境
 npm ci
-npm --prefix frontend ci
-npm run model:setup
+npm run setup
 
 # 编译界面、准备内置运行环境、构建 macOS 应用
 npm run desktop:build
 
-# 安装到 ~/Applications 并打开
+# 退出正在运行的 VoiceShow 后，安装到 ~/Applications 并打开
 npm run desktop:install
 ```
 
@@ -219,14 +232,13 @@ F5 使用独立的 `.venv-f5`，与 Qwen 的 `.venv-mlx` 隔离。构建时若�
 | `npm start` | 打开已安装应用；未安装时尝试打开本地构建产物 |
 | `npm run dev` | 编译界面并启动 Tauri 开发模式 |
 | `npm run build` | 单独编译 TypeScript / React 界面 |
-| `npm test` | 运行 Rust 核心与模型进程生命周期测试 |
+| `npm test` | 运行界面逻辑、Rust 核心、系统配音与模型进程生命周期测试 |
+| `npm run test:frontend` | 测试桌面通信、文案分段、WAV 拼接、波形和 SRT 时间轴（Node.js 22.18+） |
 | `npm run desktop:prepare` | 单独准备待打包的 Python 与音频运行环境 |
 
-`npm run dev` 使用预编译界面，不启动 Vite 开发服务；修改界面后需重新运行该命令。Rust 测试覆盖实验记录、评分与导出、输入校验、取消清理、旧数据恢复，以及模型进程的停止、重启和超时处理。包含音频转换的测试需要 FFmpeg，模型进程测试使用隔离的模拟工作进程。
+`npm run dev` 直接加载编译好的界面，关闭了 Vite 和 Tauri 的开发服务器。修改界面后需重新运行该命令。Rust 测试覆盖实验记录、评分与导出、输入校验、取消清理、旧数据恢复，以及模型进程的停止、重启和超时处理。包含音频转换的测试需要 FFmpeg，模型进程测试使用隔离的模拟工作进程。
 
 当前已完成两款 Qwen 模型的真实生成验证，以及桌面端音频导入、生成播放、CSV 保存和关闭进程清理验证。人工评分用于衡量克隆质量，功能测试本身不构成模型效果排名。
-
-旧网页版保留 `npm run web:dev`、`npm run web:start` 和 `npm run test:web` 作为兼容开发入口；其依赖由 `npm run setup` 安装，桌面版不依赖该运行链路。
 
 ## 项目结构
 
@@ -235,20 +247,20 @@ VoiceShow/
 ├── src-tauri/
 │   ├── src/
 │   │   ├── core.rs          # SQLite、音频校验、实验队列、评分与 CSV
+│   │   ├── narration.rs     # macOS 系统语音、音频转换和进程清理
 │   │   ├── models.rs        # 模型进程通信、超时与生命周期管理
 │   │   └── lib.rs           # 桌面初始化、原生对话框与 IPC 命令
-│   └── tauri.conf.json      # 窗口、资源与应用打包配置
+│   ├── tauri.conf.json      # 窗口与应用配置
+│   └── tauri.bundle.json    # 发布时附带的运行环境
 ├── frontend/               # React / TypeScript 界面
 ├── model_bridge/
 │   ├── worker.py           # 桌面 JSONL 工作进程
-│   ├── inference.py        # 共享 Qwen / F5 推理实现
-│   └── server.py           # 兼容网页版的 HTTP 适配
+│   └── inference.py        # Qwen / F5 推理实现
 ├── scripts/
 │   ├── setup.mjs           # Python 依赖与独立模型环境安装
 │   ├── prepare-desktop.py  # Python、FFmpeg 和动态库打包
 │   └── desktop.mjs         # 应用安装与启动
-├── backend/                # 兼容网页版的 FastAPI 实现
-└── API_CONTRACT.md         # 桌面 IPC 与兼容 HTTP 接口约定
+└── API_CONTRACT.md         # 桌面 IPC 接口约定
 ```
 
 接口和数据字段见 [API_CONTRACT.md](API_CONTRACT.md)。`src-tauri/runtime/`、编译产物、虚拟环境、模型缓存及实验数据均不纳入版本控制。
@@ -257,6 +269,7 @@ VoiceShow/
 
 | 现象 | 排查方式 |
 | --- | --- |
+| 配音想换一种声音 | 在「系统声音」下切换音色。若合成失败，检查对应的 macOS 语音是否已安装，或改用「我的声音」。 |
 | 模型显示可使用，首次生成仍较慢 | 环境检查不包含权重加载。首次生成可能下载并加载模型，查看数据目录中的 `logs/` 了解具体进度或错误。 |
 | F5 显示待准备 | 安装可选 F5 环境后重新构建并安装应用；默认可先使用两款 Qwen 模型。 |
 | 参考音频无法导入或实验无法开始 | 检查实际音频时长、文件大小、是否接近静音，以及是否已填写准确转录；选择 F5 时参考音频不能超过 12 秒。 |

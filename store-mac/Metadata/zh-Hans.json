@@ -1,0 +1,11 @@
+{
+  "name": "VoiceShow - 本地配音",
+  "subtitle": "离线朗读文稿，逐句试听与重做",
+  "推广文本": "一段旁白里只有一句要改？先听整篇，再选中那一句重做。其他片段的声音保留，改完即可导出 WAV。",
+  "描述": "把文稿变成旁白，直接在 Mac 上听、改、导出。VoiceShow 适合制作视频解说、课程讲稿和故事朗读。\n\n从一段文稿开始\n输入或粘贴文字，选择音色，按 ⌘ Return 开始配音。每篇最多 2000 字，按标点和换行自动分段。内置九种预设音色，涵盖普通话、北京话、四川话、英语、日语和韩语。建议选择与文稿语言相符的音色。\n\n听到哪里，改到哪里\n沿波形定位，试听整篇或单个片段。要改词或调整一句的读法，可以只重做这一段，保留其他片段的声音。重做后可从前一句末尾听起，检查衔接，也可以撤销最近一次重做。\n\n导出整篇配音\n按 ⌘ S 保存为 24 kHz、16 位单声道 WAV，方便导入剪辑软件。退出前请保存原文并导出需要保留的音频。\n\n本机离线处理\n语音模型随应用安装，无需注册或联网。文稿和生成的音频不会上传至开发者服务器。需要搭载 Apple 芯片且运行 macOS 26.2 或更高版本的 Mac。\n\n请使用你有权使用的文稿。合成语音可能出现错读或停顿不当，发布前请试听核对。",
+  "关键词": "文字转语音,朗读,旁白,视频解说,有声书,语音合成,音色,音频,离线,长文,逐句,WAV,TTS",
+  "技术支持网址 (URL)": "https://github.com/showx/VoiceShow/blob/mac-support/SUPPORT.md",
+  "privacy": "https://github.com/showx/VoiceShow/blob/mac-support/PRIVACY.md",
+  "版权": "2026 VoiceShow",
+  "备注": "No sign-in, microphone, network connection, or external downloads are needed. Please test on Apple silicon with macOS 26.2 or later. The bundled Qwen3-TTS CustomVoice weights run locally with MLX and Metal. The app uses preset voices only.\n\n1. Launch VoiceShow. The editor contains a four-line Chinese sample with Vivian selected. Click 生成配音 (Command-Return) and wait for all four segments.\n2. Play the full WAV or click a segment to hear it. Use 重做 on the second segment, edit the text, then press 重做此片段. Other segments retain their audio.\n3. Click 导出 WAV (Command-S) to choose a destination. The user-selected file entitlement supports this save panel. The app only stores temporary working audio in its sandbox.\n4. Click 本机离线 at the lower left to see the privacy policy and third-party notices.\n\nThird-party content\nThe nine built-in voices are the presets released by the Qwen team with Qwen3-TTS-12Hz-0.6B-CustomVoice. This build bundles the 4-bit MLX model and runs it offline. It contains no third-party sample recordings and has no voice cloning feature. The Apache 2.0 license and dependency notices are available under 本机离线 in the app.\nOfficial release (Timbre List)\nhttps://qwen.ai/blog?id=qwen3tts-0115\nModel and supported speakers\nhttps://huggingface.co/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice\nBundled snapshot\nhttps://huggingface.co/mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-4bit/tree/08c72cad5e2fd0f41730c8bd1f28149585e46361"
+}

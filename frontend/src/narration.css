@@ -1,0 +1,122 @@
+.sidebar .sidebar-bottom { margin-top: auto }
+.sidebar { overflow-y: auto }
+.sidebar .sidebar-label { font-size: 9px; letter-spacing: 1.65px; color: #949ca6 }
+.studio { --ink: #404952; --secondary: #717c88; --pad: 24px; --rule: #edf0f3 }
+.studio .page-heading { margin-bottom: 26px }
+.studio .page-heading h1 { margin: 8px 0 6px }
+.studio-motif { width: min(28%, 300px); display: flex; align-items: center; justify-content: space-between }
+.studio-motif i { background: var(--orange); width: 2px; border-radius: 99px }
+.studio-form { display: grid; grid-template-columns: minmax(0, 1fr) clamp(294px, 31%, 364px); gap: 20px }
+.studio .panel { min-width: 0; border-radius: 13px; box-shadow: 0 2px 5px #1c2e4303 }
+.studio-head, .script-foot, .record-toolbar, .track-row, .record-state {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 0 var(--pad)
+}
+.studio-head { height: 60px; border-bottom: 1px solid var(--rule) }
+.studio-head h2, .studio-head > div, .output-switch button, .track-export {
+  display: flex; align-items: center; gap: 9px
+}
+.studio-head h2 { font-size: 15px; font-weight: 600; letter-spacing: .25px }
+.studio-head h2 svg { color: #66727e; stroke-width: 1.7 }
+.studio-head > div { gap: 18px }
+.studio .text-button { color: var(--secondary); font-size: 12px }
+.studio .text-button:hover:not(:disabled), .studio .danger { color: #cd562c }
+.studio .text-button:disabled { opacity: .5 }
+.studio .primary-button { font-weight: 600 }
+.studio select { padding: 9px 10px; min-height: 36px; color: var(--ink); font-size: 13px; cursor: pointer }
+.script-panel, .script-body, .settings-body { display: flex; flex-direction: column }
+.script-body { padding: 19px var(--pad) 16px; flex: 1; gap: 13px }
+.script-examples { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--secondary); font-size: 12px }
+.script-examples span { margin-right: 3px }
+.script-examples button { border: 1px solid var(--rule); border-radius: 6px; background: #f8f9fb; padding: 6px 11px; color: #626f7b }
+.script-examples button:hover, .script-examples button[aria-pressed=true] { color: #ba562b; background: #fff5ee; border-color: #fae3d4 }
+.script-body textarea {
+  padding: 5px 0; font-size: 16px; line-height: 2.15; color: #303842; width: 100%; min-height: 172px;
+  flex: 1; border: 0; border-radius: 0; box-shadow: none; outline: none; resize: none; caret-color: var(--orange)
+}
+.script-panel:focus-within { border-color: #efba9f }
+.script-foot { border-top: 1px solid var(--rule); padding: 15px 0 0; color: var(--secondary); font-variant-numeric: tabular-nums; font-size: 12px }
+.script-foot select { font-size: 12px; min-height: 32px; padding: 6px 10px }
+.studio .studio-error { color: #c4422e; font-size: 12px; overflow-wrap: anywhere }
+.settings-body { padding: 19px var(--pad) 23px; gap: 15px }
+.source-switch { display: flex; background: #f2f4f6; border-radius: 8px; padding: 3px }
+.source-switch button { border: 0; border-radius: 6px; padding: 8px 0; color: var(--secondary); background: transparent; flex: 1 }
+.source-switch button[aria-pressed=true] { font-weight: 600; color: #2b3138; background: white; box-shadow: 0 1px 4px #1c33421a }
+.speaker-picker { position: relative; display: flex; align-items: center }
+.speaker-picker svg { position: absolute; left: 13px; color: var(--orange); pointer-events: none }
+.speaker-picker select { width: 100%; height: 44px; padding-left: 42px; font-weight: 500 }
+.setting-note { color: var(--secondary); line-height: 1.7; font-size: 12px }
+.studio-slider { display: grid; grid-template-columns: 1fr auto; gap: 13px; margin: 3px 0 7px; align-items: center; color: var(--ink) }
+.studio-slider output { color: #cb5a28; font-weight: 600; font-variant-numeric: tabular-nums }
+.studio-slider input {
+  appearance: none; grid-column: 1/-1; margin: 0; height: 5px; width: 100%; cursor: pointer;
+  border: 0; border-radius: 6px; box-shadow: none; background: linear-gradient(var(--orange),var(--orange)) no-repeat #ebedf0
+}
+.studio-slider input::-webkit-slider-thumb {
+  appearance: none; width: 15px; height: 15px; background: white; border: 2px solid var(--orange);
+  border-radius: 50%; box-shadow: 0 1px 4px #50240d25
+}
+.studio .generate { margin-top: 4px; width: 100%; min-height: 46px; font-size: 14px; border-radius: 8px; letter-spacing: .6px }
+.studio-output { margin-top: 20px; scroll-margin: 20px 0; overflow: hidden }
+.studio-caption, .studio-empty { font-size: 12px; color: var(--secondary) }
+.studio-empty { padding: 27px var(--pad) }
+.studio-head .output-switch { height: 100%; gap: 24px }
+.output-switch button { height: 100%; padding: 2px 0 0; font-size: 14px; color: var(--secondary); background: transparent; border: 0; border-bottom: 2px solid transparent; gap: 7px }
+.output-switch button[aria-pressed=true] { border-color: var(--orange); font-weight: 600; color: var(--text) }
+.output-switch button[aria-pressed=true] svg { color: var(--orange) }
+.output-switch button span { background: #f1f3f5; color: #66717d; border-radius: 5px; padding: 2px 6px; font-size: 11px }
+.cue-list { position: relative; max-height: 248px; overflow-y: auto; overscroll-behavior: contain }
+.cue-row {
+  width: 100%; background: none; border: 0; text-align: left; padding: 12px var(--pad);
+  color: #475462; font-size: 14px; display: flex; align-items: center; gap: 20px; line-height: 1.7
+}
+.cue-row + .cue-row { border-top: 1px solid #f2f4f6 }
+.cue-row > span:first-child { font: 12px ui-monospace, Menlo, monospace; color: #8a95a0 }
+.cue-row p { flex: 1; min-width: 0; overflow-wrap: anywhere; margin: 0 }
+.cue-row small, .cue-row svg { color: #8995a3 }
+button.cue-row:hover { background: #fafbfc }
+button.cue-row[aria-current=true], button.cue-row[aria-current=true] > span:first-child { color: #bf5024; background: #fff6ef }
+.record-toolbar { padding-block: 15px; flex-wrap: wrap; color: var(--secondary); font-size: 12px }
+.record-toolbar select { flex: 1; width: 0; font-size: 12px; text-overflow: ellipsis; max-width: 520px; margin-right: auto }
+.record-state { padding-block: 18px; border-block: 1px solid var(--rule); color: var(--secondary); justify-content: flex-start; flex-wrap: wrap }
+.record-state progress { flex: 1; accent-color: var(--orange) }
+.track-row { padding-block: 14px; background: #fafbfc; border-block: 1px solid var(--rule) }
+.track-row > span { color: #606d78; font-size: 12px; font-variant-numeric: tabular-nums }
+.track-play { border-radius: 50%; border: none; background: #2c343e; color: white; width: 39px; height: 39px; display: grid; place-items: center }
+.track-play:hover { background: #4c5965 }
+.track-wave { height: 48px; position: relative; flex: 1 }
+.track-wave svg, .track-wave input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0 }
+.track-wave input { opacity: 0; cursor: pointer }
+.track-wave:focus-within { outline: 2px solid #ed713c55; outline-offset: 2px }
+.track-export { margin-left: 8px }
+.track-export button { padding: 10px 13px; font-size: 12px }
+@media (max-width: 1120px) {
+  .studio { --pad: 18px }
+  .studio-form { grid-template-columns: minmax(0, 1fr) 278px; gap: 14px }
+  .script-examples { gap: 5px }
+  .script-examples button { padding: 6px 8px; font-size: 11px }
+  .studio-motif { width: 28% }
+  .studio-motif i { width: 1.5px }
+  .track-row { flex-wrap: wrap }
+}
+@media (min-width: 801px) and (max-width: 916px), (max-width: 740px) {
+  .studio-form { grid-template-columns: minmax(0, 1fr) }
+  .track-export { width: 100%; margin-left: 0 }
+  .track-export button { flex: 1 }
+  .studio .studio-motif { display: none }
+  .record-toolbar select { width: 100%; max-width: none; flex: 1 1 100% }
+  .script-body textarea { min-height: 155px }
+  .studio-head { height: 52px }
+}
+@media (max-width: 580px) {
+  .studio { --pad: 15px }
+  .studio .page-heading p { font-size: 12px }
+  .studio .text-button { font-size: 11px }
+  .studio-head .output-switch, .studio-head > div { gap: 12px }
+  .studio-head h2 { font-size: 14px }
+  .output-switch button { font-size: 12px; gap: 4px }
+  .cue-row { font-size: 13px; gap: 10px }
+  .script-body textarea { font-size: 15px; line-height: 1.9; min-height: 182px }
+  .script-examples span, .studio-caption { display: none }
+  .script-foot { font-size: 11px }
+  .studio-slider { gap: 17px }
+}

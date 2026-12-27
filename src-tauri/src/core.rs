@@ -6,6 +6,10 @@ use serde_json::{json, Value};
 use std::{collections::HashSet, fs, path::{Component, Path, PathBuf}, process::{Command, Stdio}, sync::{atomic::{AtomicBool, Ordering}, Arc, Condvar, Mutex}, thread, time::{Duration, Instant}};
 use uuid::Uuid;
 
+#[path = "narration.rs"]
+mod narration;
+use narration::Narration;
+
 #[derive(Clone, Debug)]
 pub struct GenerateRequest {
     pub reference_path: PathBuf,
@@ -31,6 +35,8 @@ pub struct Core {
     gate: Mutex<()>,
     wake: Condvar,
     stopping: AtomicBool,
+    speech_gate: Mutex<()>,
+    cancel_speech: AtomicBool,
 }
 
 fn err(error: impl std::fmt::Display) -> String { error.to_string() }
@@ -47,9 +53,9 @@ fn bounded_text(body: &Value, key: &str, minimum: usize, maximum: usize) -> Resu
 
 fn catalog() -> Vec<Value> {
     vec![
-        json!({"id":"qwen3-0.6b","name":"Qwen3-TTS · 0.6B","description":"Apple MLX 轻量基线，首次实验时自动加载。","model_id":"mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit","base_url":"","enabled":true,"connected":null,"kind":"desktop","docs_url":"https://github.com/Blaizzy/mlx-audio"}),
-        json!({"id":"qwen3-1.7b","name":"Qwen3-TTS · 1.7B","description":"Apple MLX 完整模型，使用同一参考声音对比。","model_id":"mlx-community/Qwen3-TTS-12Hz-1.7B-Base-4bit","base_url":"","enabled":true,"connected":null,"kind":"desktop","docs_url":"https://github.com/QwenLM/Qwen3-TTS"}),
-        json!({"id":"f5-tts","name":"F5-TTS · MPS","description":"官方 F5-TTS v1，Apple MPS 推理，按需安装。","model_id":"F5TTS_v1_Base","base_url":"","enabled":true,"connected":null,"kind":"desktop","docs_url":"https://github.com/SWivid/F5-TTS"}),
+        json!({"id":"qwen3-0.6b","name":"Qwen3-TTS · 0.6B","description":"Apple MLX 轻量基线，首次实验时自动加载。","model_id":"mlx-community/Qwen3-TTS-12Hz-0.6B-Base-4bit","enabled":true,"connected":null,"kind":"desktop","docs_url":"https://github.com/Blaizzy/mlx-audio"}),
+        json!({"id":"qwen3-1.7b","name":"Qwen3-TTS · 1.7B","description":"Apple MLX 完整模型，使用同一参考声音对比。","model_id":"mlx-community/Qwen3-TTS-12Hz-1.7B-Base-4bit","enabled":true,"connected":null,"kind":"desktop","docs_url":"https://github.com/QwenLM/Qwen3-TTS"}),
+        json!({"id":"f5-tts","name":"F5-TTS · MPS","description":"官方 F5-TTS v1，Apple MPS 推理，按需安装。","model_id":"F5TTS_v1_Base","enabled":true,"connected":null,"kind":"desktop","docs_url":"https://github.com/SWivid/F5-TTS"}),
     ]
 }
 
@@ -69,7 +75,10 @@ impl Core {
     pub fn new(directory: PathBuf, ffmpeg: PathBuf, runtime: Arc<dyn ModelRuntime>) -> Result<Arc<Self>, String> {
         fs::create_dir_all(directory.join("audio")).map_err(err)?;
         let directory = fs::canonicalize(directory).map_err(err)?;
-        let core = Arc::new(Self { directory, ffmpeg, runtime, gate: Mutex::new(()), wake: Condvar::new(), stopping: AtomicBool::new(false) });
+        let core = Arc::new(Self {
+            directory, ffmpeg, runtime, gate: Mutex::new(()), wake: Condvar::new(),
+            stopping: AtomicBool::new(false), speech_gate: Mutex::new(()), cancel_speech: AtomicBool::new(false),
+        });
         let conn = core.connect()?;
         conn.execute("CREATE TABLE IF NOT EXISTS documents (kind TEXT NOT NULL,id TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(kind,id))", []).map_err(err)?;
         // Close initialization handles before the worker can open the same file.
@@ -123,8 +132,20 @@ impl Core {
         Ok(path)
     }
 
+    // Audio identifiers are also stored in earlier libraries. Resolve them here
+    // and return the original bytes through Tauri's binary IPC response.
+    pub fn read_audio(&self, url: &str) -> Result<Vec<u8>, String> {
+        let path = self.audio_path(url)?;
+        if path.extension().and_then(|e| e.to_str()) != Some("wav") {
+            return Err("找不到音频。".into());
+        }
+        if fs::metadata(&path).map_err(err)?.len() > 64 * 1024 * 1024 {
+            return Err("音频文件过大。".into());
+        }
+        fs::read(path).map_err(err)
+    }
+
     pub fn request(&self, method: &str, path: &str, body: Value) -> Result<Value, String> {
-        let path = path.strip_prefix("/api").unwrap_or(path);
         // Runtime health may load/check another process. It must not hold the DB gate.
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
         if method == "GET" && parts.as_slice() == ["providers"] {
@@ -167,7 +188,7 @@ impl Core {
         }
         let _guard = self.gate.lock().map_err(err)?;
         match (method, parts.as_slice()) {
-            ("GET", ["health"]) => Ok(json!({"status":"ok","version":"0.2.0","mode":"desktop","data_dir":self.directory})),
+            ("GET", ["health"]) => Ok(json!({"status":"ok","version":"0.2.0","mode":"desktop","data_dir":self.directory,"system_voices":cfg!(target_os = "macos") && Path::new("/usr/bin/say").is_file()})),
             ("GET", ["prompts"]) => Ok(prompts()),
             ("GET", ["samples"]) => Ok(self.all("sample")?.into()),
             ("POST", ["samples"]) => self.upload(&body),
@@ -182,10 +203,6 @@ impl Core {
                 if self.all("experiment")?.iter().any(|e| e["sample_id"] == *key && active(e)) { return Err("这段声音正在用于实验，请先取消实验。".into()); }
                 self.delete("sample", key)?; let _ = fs::remove_file(self.audio_path(&string(&sample,"audio_url"))?); Ok(Value::Null)
             },
-            ("GET", ["providers"]) => {
-                let providers: Result<Vec<Value>, String> = catalog().iter().map(|p| self.require("provider", p["id"].as_str().unwrap())).collect();
-                Ok(providers?.into())
-            },
             ("PUT", ["providers", key]) => {
                 let mut provider = self.require("provider", key)?;
                 if let Some(enabled) = body.get("enabled") { provider["enabled"] = enabled.as_bool().ok_or("enabled 需要布尔值")?.into(); }
@@ -197,9 +214,11 @@ impl Core {
             ("POST", ["experiments", key, "cancel"]) => {
                 let mut experiment = self.require("experiment", key)?;
                 if active(&experiment) {
+                    let speaking = experiment["status"] == "running" && experiment["narration"]["system_voice"].is_string();
                     experiment["status"] = "cancelled".into();
                     for run in experiment["runs"].as_array_mut().ok_or("实验记录已损坏")? { if active(run) { run["status"] = "cancelled".into(); run["error"] = "实验已取消。".into(); } }
                     self.put("experiment", &experiment)?;
+                    if speaking { self.cancel_speech.store(true, Ordering::Release); }
                 }
                 Ok(public(experiment))
             },
@@ -212,12 +231,6 @@ impl Core {
             },
             ("PATCH", ["runs", key, "ratings"]) => self.rate(key, &body),
             ("GET", ["experiments", key, "export"]) => self.export(key),
-            ("GET", ["audio", ..]) => {
-                let path = self.audio_path(&format!("/api{path}"))?;
-                if path.extension().and_then(|e| e.to_str()) != Some("wav") { return Err("找不到音频。".into()); }
-                if fs::metadata(&path).map_err(err)?.len() > 64*1024*1024 { return Err("音频文件过大。".into()); }
-                Ok(json!({"mime":"audio/wav","base64":STANDARD.encode(fs::read(path).map_err(err)?)}))
-            },
             _ => Err(format!("未知操作：{method} {path}")),
         }
     }
@@ -269,21 +282,41 @@ impl Core {
 
     fn create_experiment(&self, body: &Value) -> Result<Value, String> {
         let name = bounded_text(body,"name",1,100)?;
-        let sample = self.require("sample", body["sample_id"].as_str().ok_or("请选择参考声音。")?)?;
-        if string(&sample,"reference_text").trim().is_empty() { return Err("请先为参考声音填写准确的转录文本。".into()); }
+        let narration = Narration::parse(body)?;
+        let system_voice = narration.as_ref().and_then(|n| n.system_voice);
+        let sample_id = body["sample_id"].as_str().ok_or("请选择参考声音。")?;
         let ids = body["provider_ids"].as_array().ok_or("请选择模型。")?;
-        if ids.is_empty() || ids.len() > 3 { return Err("请选择 1–3 个模型。".into()); }
-        let mut seen = HashSet::new(); let mut providers = Vec::new();
-        for key in ids {
-            let key = key.as_str().ok_or("模型 ID 不正确。")?;
-            if !seen.insert(key) { return Err("请勿重复选择模型。".into()); }
-            let provider = self.require("provider",key)?;
-            if provider["enabled"] != true { return Err("选择的模型已停用，请先启用。".into()); }
-            if key == "f5-tts" && sample["duration_seconds"].as_f64().unwrap_or(0.0) > 12.0 { return Err("F5-TTS 的参考声音不能超过 12 秒。".into()); }
-            providers.push(provider);
+        if narration.is_some() && (ids.len() != 1 || body.get("repeats").is_some_and(|n| n != 1)) {
+            return Err("配音只能使用一个声音来源，每段生成一次。".into());
         }
+        if ids.is_empty() || ids.len() > 3 { return Err("请选择 1–3 个模型。".into()); }
+        let (sample, providers) = if let Some(voice) = system_voice {
+            if ids[0] != "macos" || !sample_id.is_empty() {
+                return Err("系统配音请使用 macOS 声音，并留空参考声音。".into());
+            }
+            let (model, label) = voice.names();
+            let sample = json!({"id":"","name":label,"reference_text":""});
+            let provider = json!({"id":"macos","name":"macOS 系统语音","model_id":model});
+            (sample, vec![provider])
+        } else {
+            if ids.iter().any(|id| id == "macos") { return Err("请在配音时指定系统语音。".into()); }
+            let sample = self.require("sample", sample_id)?;
+            if string(&sample,"reference_text").trim().is_empty() { return Err("请先为参考声音填写准确的转录文本。".into()); }
+            let mut seen = HashSet::new(); let mut providers = Vec::new();
+            for key in ids {
+                let key = key.as_str().ok_or("模型 ID 不正确。")?;
+                if !seen.insert(key) { return Err("请勿重复选择模型。".into()); }
+                let provider = self.require("provider",key)?;
+                if provider["enabled"] != true { return Err("选择的模型已停用，请先启用。".into()); }
+                if key == "f5-tts" && sample["duration_seconds"].as_f64().unwrap_or(0.0) > 12.0 { return Err("F5-TTS 的参考声音不能超过 12 秒。".into()); }
+                providers.push(provider);
+            }
+            (sample, providers)
+        };
         let texts = body["texts"].as_array().ok_or("请输入测试文本。")?;
-        if texts.is_empty() || texts.len()>10 { return Err("测试文本需要 1–10 条。".into()); }
+        if narration.is_some() {
+            if !(1..=60).contains(&texts.len()) { return Err("配音文案需要 1–60 段。".into()); }
+        } else if texts.is_empty() || texts.len()>10 { return Err("测试文本需要 1–10 条。".into()); }
         let texts: Result<Vec<_>, _> = texts.iter().map(|value| value.as_str().map(str::trim).filter(|s| !s.is_empty() && s.chars().count()<=500).ok_or("每条文本需要 1–500 个字符。")).collect();
         let texts = texts?;
         if texts.iter().map(|s| s.chars().count()).sum::<usize>() > 3000 { return Err("测试文本总长度不能超过 3000 字。".into()); }
@@ -298,13 +331,19 @@ impl Core {
         let directory = self.directory.join("audio").join("experiments").join(&key);
         fs::create_dir_all(&directory).map_err(err)?;
         let result = (|| {
-            fs::copy(self.audio_path(&string(&sample,"audio_url"))?, directory.join("reference.wav")).map_err(err)?;
+            let reference_url = if system_voice.is_some() {
+                String::new()
+            } else {
+                fs::copy(self.audio_path(&string(&sample,"audio_url"))?, directory.join("reference.wav")).map_err(err)?;
+                format!("/api/audio/experiments/{key}/reference.wav")
+            };
             let mut runs = Vec::new();
             for (text_index, text) in texts.iter().enumerate() { for repeat in 0..repeats { for provider in &providers {
                 runs.push(json!({"id":id(),"provider_id":provider["id"],"provider_name":provider["name"],"text":text,"text_index":text_index,"repeat_index":repeat,"status":"queued","seed":seed+repeat,"speed":speed,"audio_url":null,"duration_seconds":null,"elapsed_seconds":null,"rtf":null,"error":null,"ratings":{"similarity":null,"naturalness":null,"clarity":null,"notes":""}}));
             } } }
             let snapshots: serde_json::Map<String, Value> = providers.into_iter().map(|p| (string(&p,"id"),p)).collect();
-            let experiment = json!({"id":key,"name":name,"sample_id":sample["id"],"sample_name":sample["name"],"reference_text":sample["reference_text"],"reference_audio_url":format!("/api/audio/experiments/{key}/reference.wav"),"created_at":now(),"status":"queued","language":language,"seed":seed,"speed":speed,"repeats":repeats,"provider_snapshots":snapshots,"runs":runs});
+            let mut experiment = json!({"id":key,"name":name,"sample_id":sample["id"],"sample_name":sample["name"],"reference_text":sample["reference_text"],"reference_audio_url":reference_url,"created_at":now(),"status":"queued","language":language,"seed":seed,"speed":speed,"repeats":repeats,"provider_snapshots":snapshots,"runs":runs});
+            if narration.is_some() { experiment["narration"] = body["narration"].clone(); }
             self.put("experiment", &experiment)?; self.wake.notify_one(); Ok(public(experiment))
         })();
         if result.is_err() { let _ = fs::remove_dir_all(directory); }
@@ -366,10 +405,14 @@ impl Core {
             let _guard = self.gate.lock().map_err(err)?;
             let mut experiment = self.require("experiment",key)?;
             if experiment["status"] != "queued" || self.stopping.load(Ordering::Acquire) { return Ok(()); }
+            // This worker is serial. Only a cancellation of a running job can
+            // interrupt the current system voice, never one waiting in line.
+            self.cancel_speech.store(false, Ordering::Release);
             experiment["status"] = "running".into(); self.put("experiment", &experiment)?; experiment
         };
+        let system_voice = Narration::parse(&original)?.and_then(|n| n.system_voice);
         for pending in original["runs"].as_array().ok_or("实验记录已损坏")? {
-            let (request, provider_id, output_url) = {
+            let (output_url, output_path) = {
                 let _guard = self.gate.lock().map_err(err)?;
                 let Some(mut experiment) = self.get("experiment",key)? else { return Ok(()); };
                 if !active(&experiment) || self.stopping.load(Ordering::Acquire) { return Ok(()); }
@@ -378,17 +421,29 @@ impl Core {
                 experiment["runs"][run_index]["status"] = "running".into();
                 let run = &experiment["runs"][run_index];
                 let output_url = format!("/api/audio/experiments/{key}/{}.wav",string(run,"id"));
-                let request = GenerateRequest { reference_path:self.audio_path(&string(&experiment,"reference_audio_url"))?,reference_text:string(&experiment,"reference_text"),text:string(run,"text"),language:string(&experiment,"language"),seed:run["seed"].as_u64().unwrap_or(42),speed:run["speed"].as_f64().unwrap_or(1.0),output_path:self.audio_path(&output_url)? };
-                let provider_id = string(run,"provider_id"); self.put("experiment", &experiment)?;
-                (request,provider_id,output_url)
+                let output_path = self.audio_path(&output_url)?;
+                self.put("experiment", &experiment)?;
+                (output_url, output_path)
             };
             let started = Instant::now();
-            let output_path = request.output_path.clone();
-            let result = self.runtime.generate(&provider_id,request).and_then(|_| inspect_wav(&output_path));
+            let text = string(pending,"text");
+            let speed = pending["speed"].as_f64().unwrap_or(1.0);
+            let result = if let Some(voice) = system_voice {
+                self.speak(voice, &text, speed, &output_path)
+            } else {
+                let request = GenerateRequest {
+                    reference_path: self.audio_path(&string(&original,"reference_audio_url"))?,
+                    reference_text: string(&original,"reference_text"),
+                    language: string(&original,"language"),
+                    seed: pending["seed"].as_u64().unwrap_or(42),
+                    text, speed, output_path: output_path.clone(),
+                };
+                self.runtime.generate(&string(pending,"provider_id"), request)
+            }.and_then(|_| inspect_wav(&output_path));
             let elapsed = started.elapsed().as_secs_f64();
             let _guard = self.gate.lock().map_err(err)?;
             let Some(mut experiment) = self.get("experiment",key)? else { let _=fs::remove_file(output_path); return Ok(()); };
-            if !active(&experiment) { let _=fs::remove_file(output_path); return Ok(()); }
+            if !active(&experiment) || self.stopping.load(Ordering::Acquire) { let _=fs::remove_file(output_path); return Ok(()); }
             let run = experiment["runs"].as_array_mut().unwrap().iter_mut().find(|r| r["id"] == pending["id"]).ok_or("生成任务已丢失")?;
             run["elapsed_seconds"] = json!(rounded(elapsed,1000.0));
             match result {
@@ -415,6 +470,8 @@ impl Core {
             if let Some(runs)=experiment["runs"].as_array_mut() { for run in runs { if active(run) {run["status"]="cancelled".into();run["error"]="应用已关闭，任务已停止。".into();} } }
             let _=self.put("experiment",&experiment);
         } } } }
+        // Wait for any interrupted say/FFmpeg process to be reaped before returning.
+        drop(self.speech_gate.lock());
         self.runtime.shutdown();
     }
 }
@@ -460,6 +517,114 @@ mod tests {
     fn upload(app:&Core)->Value{let path=app.directory.join("fixture.wav");write_wave(&path,3.0);app.request("POST","/samples",json!({"name":"参考声音","reference_text":"你好，欢迎。","filename":"fixture.wav","file_base64":STANDARD.encode(fs::read(path).unwrap())})).unwrap()}
     fn experiment(app:&Core,sample:&Value)->Value{app.request("POST","/experiments",json!({"name":"=SUM(A1)","sample_id":sample["id"],"provider_ids":["qwen3-0.6b","qwen3-1.7b"],"texts":["你好。"],"language":"Chinese","seed":42,"speed":1.0,"repeats":1})).unwrap()}
     fn wait(app:&Core,key:&str)->Value{let started=Instant::now();loop{let value=app.request("GET",&format!("/experiments/{key}"),Value::Null).unwrap();if !active(&value){return value;}assert!(started.elapsed()<Duration::from_secs(10));thread::sleep(Duration::from_millis(20));}}
+    fn system_script() -> Value {
+        json!({
+            "name":"一段配音", "sample_id":"", "provider_ids":["macos"], "texts":["早上好，欢迎收听今天的天气预报。"],
+            "narration":{"pause_ms":350,"system_voice":"Tingting"}
+        })
+    }
+    #[test]
+    fn narration_validates_voice_and_segment_limits() {
+        let (_dir, app, _) = app(Duration::ZERO);
+        for changes in [
+            json!({"sample_id":"not-empty"}), json!({"provider_ids":["qwen3-0.6b"]}),
+            json!({"provider_ids":["macos","qwen3-0.6b"]}), json!({"repeats":2}),
+            json!({"texts":[]}), json!({"texts":vec!["段";61]}),
+            json!({"texts":["字".repeat(501)]}), json!({"texts":vec!["字".repeat(500);7]}),
+            json!({"narration":{"pause_ms":500}}),
+            json!({"narration":{"pause_ms":500,"system_voice":"unknown"}}),
+            json!({"narration":{"pause_ms":2001,"system_voice":"Tingting"}}),
+            json!({"narration":{"pause_ms":0.1,"system_voice":"Tingting"}}),
+            json!({"narration":{"pause_ms":-1,"system_voice":"Tingting"}}),
+        ] {
+            let mut body = system_script();
+            body.as_object_mut().unwrap().extend(changes.as_object().unwrap().clone());
+            assert!(app.request("POST", "/experiments", body).is_err(), "{changes}");
+        }
+        assert!(app.all("experiment").unwrap().is_empty());
+        app.shutdown();
+    }
+    #[test]
+    fn narration_keeps_reference_and_allows_sixty_segments_only_in_narration_mode() {
+        let (_dir, app, runtime) = app(Duration::ZERO);
+        let sample = upload(&app);
+        let mut body = json!({"name":"长文", "sample_id":sample["id"], "provider_ids":["qwen3-0.6b"], "texts":vec!["字".repeat(50);60]});
+        assert!(app.request("POST", "/experiments", body.clone()).is_err());
+        body["narration"] = json!({"pause_ms":2000});
+        let exp = app.request("POST", "/experiments", body).unwrap();
+        let result = wait(&app, &string(&exp,"id"));
+        assert_eq!(result["status"], "completed");
+        assert_eq!(result["narration"], json!({"pause_ms":2000}));
+        assert_eq!(result["runs"][59]["text_index"], 59);
+        assert_eq!(runtime.calls.lock().unwrap().len(), 60);
+        assert!(app.audio_path(&string(&result, "reference_audio_url")).unwrap().is_file());
+        app.shutdown();
+    }
+    #[test]
+    fn narration_cancel_only_interrupts_its_own_job() {
+        let (_dir, app, runtime) = app(Duration::ZERO);
+        let sample = upload(&app);
+        // Block precisely before the worker could launch a real speech process.
+        let guard = app.speech_gate.lock().unwrap();
+        let first = app.request("POST", "/experiments", system_script()).unwrap();
+        let key = string(&first, "id");
+        let start = Instant::now();
+        while app.require("experiment", &key).unwrap()["runs"][0]["status"] != "running" {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(10));
+        }
+        let second = app.request("POST", "/experiments", system_script()).unwrap();
+        let queued = string(&second, "id");
+        app.request("POST", &format!("/experiments/{queued}/cancel"), Value::Null).unwrap();
+        assert!(!app.cancel_speech.load(Ordering::Acquire));
+        app.request("POST", &format!("/experiments/{key}/cancel"), Value::Null).unwrap();
+        assert!(app.cancel_speech.load(Ordering::Acquire));
+        drop(guard);
+        let next = experiment_result(&app, &sample).unwrap();
+        assert_eq!(wait(&app, &string(&next, "id"))["status"], "completed");
+        assert_eq!(runtime.calls.lock().unwrap().len(), 1);
+        for id in [key, queued] {
+            assert_eq!(wait(&app, &id)["status"], "cancelled");
+            let directory = app.directory.join("audio/experiments").join(id);
+            assert_eq!(fs::read_dir(directory).unwrap().count(), 0);
+        }
+        app.shutdown();
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn narration_system_voice_creates_real_pcm_without_reference_or_model() {
+        let (_dir, app, runtime) = app(Duration::ZERO);
+        assert_eq!(app.request("GET", "/health", Value::Null).unwrap()["system_voices"], true);
+        let mut body = system_script();
+        let mut duration = 0.0;
+        for speed in [1.0, 1.5] {
+            body["speed"] = json!(speed);
+            let exp = app.request("POST", "/experiments", body.clone()).unwrap();
+            let key = string(&exp, "id");
+            let result = wait(&app, &key);
+            let run = &result["runs"][0];
+            assert_eq!(result["status"], "completed", "{run}");
+            assert_eq!(result["narration"], body["narration"]);
+            assert_eq!(result["sample_name"], "婷婷");
+            assert_eq!(result["reference_audio_url"], "");
+            assert_eq!(run["provider_id"], "macos");
+            let path = app.audio_path(&string(run, "audio_url")).unwrap();
+            let mut wav = hound::WavReader::open(&path).unwrap();
+            let spec = wav.spec();
+            assert_eq!((spec.channels, spec.sample_rate, spec.bits_per_sample), (1, 24000, 16));
+            assert!(wav.samples::<i16>().any(|s| s.unwrap().unsigned_abs() > 100));
+            assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+            let seconds = run["duration_seconds"].as_f64().unwrap();
+            if speed == 1.0 { duration = seconds; }
+            else { assert!((duration / seconds - speed).abs() < 0.1); }
+            app.request("DELETE", &format!("/experiments/{key}"), Value::Null).unwrap();
+            assert!(!path.exists());
+        }
+        assert!(runtime.calls.lock().unwrap().is_empty());
+        assert!(app.all("sample").unwrap().is_empty());
+        assert_eq!(app.all("provider").unwrap().len(), catalog().len());
+        app.shutdown();
+    }
     #[test]
     fn native_batch_persists_audio_scores_and_reference_snapshot(){
         let (_dir,app,runtime)=app(Duration::from_millis(10));let sample=upload(&app);let exp=experiment(&app,&sample);let key=string(&exp,"id");let result=wait(&app,&key);
@@ -468,7 +633,11 @@ mod tests {
         app.request("PATCH",&format!("/runs/{}/ratings",string(run,"id")),json!({"similarity":5,"naturalness":4,"clarity":3,"notes":"=danger"})).unwrap();
         let csv=app.request("GET",&format!("/experiments/{key}/export"),Value::Null).unwrap();let content=csv["content"].as_str().unwrap();assert!(content.contains("'=SUM(A1)"));assert!(content.contains("你好，欢迎。"));
         app.request("DELETE",&format!("/samples/{}",string(&sample,"id")),Value::Null).unwrap();assert!(app.audio_path(&string(&result,"reference_audio_url")).unwrap().exists());
-        let encoded=app.request("GET",string(run,"audio_url").trim_start_matches("/api"),Value::Null).unwrap();assert!(!encoded["base64"].as_str().unwrap().is_empty());app.shutdown();
+        let url = string(run, "audio_url");
+        let bytes = app.read_audio(&url).unwrap();
+        assert!(bytes.starts_with(b"RIFF"));
+        assert_eq!(bytes, fs::read(app.audio_path(&url).unwrap()).unwrap());
+        app.shutdown();
     }
     #[test]
     fn cancelled_work_cannot_overwrite_state_or_leave_output(){
@@ -480,7 +649,10 @@ mod tests {
     }
     #[test]
     fn invalid_input_and_path_traversal_are_rejected(){
-        let (_dir,app,_runtime)=app(Duration::ZERO);assert!(app.request("GET","/audio/../voiceshow.sqlite3",Value::Null).is_err());
+        let (_dir,app,_runtime)=app(Duration::ZERO);
+        for url in ["/api/audio/../voiceshow.sqlite3", "/api/audio/../private.wav", "https://example.com/clip.wav", "/etc/hosts"] {
+            assert!(app.read_audio(url).is_err());
+        }
         let sample=upload(&app);assert!(app.request("POST","/experiments",json!({"name":"x","sample_id":sample["id"],"provider_ids":["qwen3-0.6b"],"texts":["x"],"speed":3})).is_err());
         app.request("PUT","/providers/qwen3-0.6b",json!({"enabled":false})).unwrap();assert!(experiment_result(&app,&sample).is_err());app.shutdown();
     }

@@ -1,0 +1,65 @@
+name: VoiceShow
+options:
+  developmentLanguage: zh-Hans
+  deploymentTarget:
+    macOS: "26.2"
+  createIntermediateGroups: true
+targets:
+  VoiceShow:
+    type: application
+    platform: macOS
+    sources:
+      - UI
+      - Engine
+      - ../sandbox-poc/Tokenizer.swift
+      - ../sandbox-poc/CustomVoice/Voices.swift
+      - ../sandbox-poc/Longform/Segment.swift
+      - ../sandbox-poc/Decoder.cpp
+      - ../sandbox-poc/Transformer.cpp
+      - ../sandbox-poc/Inference.cpp
+      - path: .build/model
+        type: folder
+        buildPhase: resources
+      - path: .build/lib/mlx.metallib
+        buildPhase: resources
+      - path: ../src-tauri/icons/icon.icns
+        buildPhase: resources
+      - path: NOTICES.md
+        buildPhase: resources
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - framework: .build/lib/libmlx.dylib
+        embed: true
+        codeSign: true
+      - framework: .build/lib/libjaccl.dylib
+        embed: true
+        codeSign: true
+    settings:
+      base:
+        ARCHS: arm64
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: com.shengsheng.voiceshow
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_ENTITLEMENTS: VoiceShow.entitlements
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_APP_SANDBOX: YES
+        ENABLE_USER_SELECTED_FILES: readwrite
+        ENABLE_HARDENED_RUNTIME: YES
+        DEVELOPMENT_TEAM: 52ZQ432DU9
+        CLANG_CXX_LANGUAGE_STANDARD: c++20
+        SYSTEM_HEADER_SEARCH_PATHS: "$(SRCROOT)/.build/include"
+        SWIFT_OBJC_BRIDGING_HEADER: ../sandbox-poc/Inference.h
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/.build/lib"
+        OTHER_LDFLAGS: "$(inherited) -lc++"
+schemes:
+  VoiceShow:
+    build:
+      targets:
+        VoiceShow: all
+    archive:
+      config: Release

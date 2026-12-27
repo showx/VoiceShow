@@ -1,4 +1,4 @@
-"""Shared real inference engine, independent of HTTP and desktop transports."""
+"""Voice cloning engines for the desktop worker."""
 from __future__ import annotations
 from io import BytesIO
 import logging

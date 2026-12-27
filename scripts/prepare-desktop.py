@@ -4,11 +4,9 @@ Model weights stay in the user's existing Hugging Face cache. No network downloa
 is performed here. Rebuilds reuse a matching prepared Python runtime.
 """
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 DEST = ROOT / 'src-tauri' / 'runtime'
@@ -22,24 +20,38 @@ def copy_runtime(environment, target):
     if not executable.exists():
         if environment == '.venv-mlx':
             raise SystemExit('请先运行 npm run model:setup 安装本机模型环境。')
+        if target.exists():
+            shutil.rmtree(target)
         return
     details = json.loads(call([executable, '-c', 'import sys,sysconfig,json; print(json.dumps([sys.base_prefix,sysconfig.get_path("purelib"),f"python{sys.version_info.major}.{sys.version_info.minor}"]))']))
     base, packages, version = details
     fingerprint = call([executable, '-c', "import importlib.metadata as m; print('\\n'.join(sorted(d.metadata['Name'] + '==' + d.version for d in m.distributions())))"])
+    # Older MLX environments also installed a separate HTTP server. Keep the
+    # source environment intact and leave its optional server packages out.
+    ignore = ['__pycache__', '*.pyc']
+    if environment == '.venv-mlx':
+        ignore += ['fastapi', 'fastapi-*.dist-info', 'uvicorn', 'uvicorn-*.dist-info',
+                   'starlette', 'starlette-*.dist-info', 'python_multipart', 'python_multipart-*.dist-info', 'multipart']
+    fingerprint = json.dumps([base, version, ignore, fingerprint])
     marker = target / '.voiceshow-packages'
     if not marker.exists() or marker.read_text() != fingerprint:
         print(f'准备内置 Python 环境：{environment}', flush=True)
         if target.exists():
             shutil.rmtree(target)
         shutil.copytree(Path(base).resolve(), target, symlinks=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.a'))
-        shutil.copytree(packages, target / 'lib' / version / 'site-packages', dirs_exist_ok=True, symlinks=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        shutil.copytree(packages, target / 'lib' / version / 'site-packages', dirs_exist_ok=True, symlinks=True, ignore=shutil.ignore_patterns(*ignore))
         marker.write_text(fingerprint)
     else:
         print(f'复用内置 Python 环境：{environment}', flush=True)
 
 copy_runtime('.venv-mlx', DEST / 'python-mlx')
 copy_runtime('.venv-f5', DEST / 'python-f5')
-shutil.copytree(ROOT / 'model_bridge', DEST / 'model_bridge', dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+bridge = DEST / 'model_bridge'
+if bridge.exists():
+    shutil.rmtree(bridge)
+bridge.mkdir()
+for name in ('__init__.py', 'worker.py', 'inference.py'):
+    shutil.copy2(ROOT / 'model_bridge' / name, bridge / name)
 
 # Homebrew FFmpeg links to other Homebrew libraries. Copy the transitive library
 # closure and rewrite load paths, so the app does not require Homebrew at runtime.
@@ -98,4 +110,4 @@ while pending:
 
 print(f'运行时准备完成，打包了 {len(seen)} 个音频程序/动态库。', flush=True)
 subprocess.run([str(bin_dir / 'ffmpeg'), '-version'], check=True, stdout=subprocess.DEVNULL)
-subprocess.run([str(DEST / 'python-mlx/bin/python3'), '-c', 'import mlx.core, soundfile; print("内置 MLX / soundfile 检查通过")'], check=True)
+subprocess.run([str(DEST / 'python-mlx/bin/python3'), '-B', '-c', 'import mlx.core, soundfile; from mlx_audio.tts.utils import load_model; print("内置 MLX / soundfile 检查通过")'], check=True)

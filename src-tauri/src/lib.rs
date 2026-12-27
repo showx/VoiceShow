@@ -16,13 +16,10 @@ async fn desktop_api(state: tauri::State<'_, Arc<Core>>, method: String, path: S
 }
 
 #[tauri::command]
-async fn read_audio(state: tauri::State<'_, Arc<Core>>, path: String) -> Result<String, String> {
-    if !path.starts_with("/api/audio/") { return Err("无效的本机音频路径。".into()); }
+async fn read_audio(state: tauri::State<'_, Arc<Core>>, path: String) -> Result<tauri::ipc::Response, String> {
     let core = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let value = core.request("GET", path.trim_start_matches("/api"), Value::Null)?;
-        value["base64"].as_str().map(str::to_owned).ok_or("音频内容不可读取。".into())
-    }).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || core.read_audio(&path).map(tauri::ipc::Response::new))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -36,6 +33,32 @@ async fn export_experiment(app: tauri::AppHandle, state: tauri::State<'_, Arc<Co
         let path = path.into_path().map_err(|e| e.to_string())?;
         std::fs::write(&path, content).map_err(|e| format!("无法保存：{e}"))?;
         Ok(Some(path.to_string_lossy().to_string()))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn save_narration(app: tauri::AppHandle, state: tauri::State<'_, Arc<Core>>, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    // Use the exact bytes the user previewed, without encoding a long track as JSON.
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("缺少配音文件。".into()) };
+    let header = |key| request.headers().get(key).and_then(|h| h.to_str().ok()).unwrap_or_default();
+    let id = header("x-narration-id");
+    if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) { return Err("无效的配音记录。".into()); }
+    let (ext, label) = match header("x-format") {
+        "wav" if data.len() <= 64 * 1024 * 1024 && data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") => ("wav", "WAV 音频"),
+        "srt" if !data.is_empty() && data.len() <= 128 * 1024 && std::str::from_utf8(data).is_ok() => ("srt", "SRT 字幕"),
+        _ => return Err("导出文件格式或大小不正确。".into()),
+    };
+    let core = state.inner().clone();
+    let id = id.to_owned();
+    let bytes = data.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let record = core.request("GET", &format!("/experiments/{id}"), Value::Null)?;
+        let title = record["name"].as_str().unwrap_or("配音").replace(['/', ':', '\\', '\0'], "_");
+        let filename = format!("{}-{}.{ext}", title.trim_start_matches('.'), &id[..6]);
+        let Some(path) = app.dialog().file().add_filter(label, &[ext]).set_file_name(filename).blocking_save_file() else { return Ok(None) };
+        let path = path.into_path().map_err(|e| e.to_string())?;
+        std::fs::write(&path, bytes).map_err(|e| format!("无法保存：{e}"))?;
+        Ok(Some(path.to_string_lossy().into_owned()))
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -71,11 +94,11 @@ fn configure(app: &tauri::AppHandle) -> Result<Arc<Core>, Box<dyn std::error::Er
         copy_directory(&old_data, &data)?;
     }
     let resources = app.path().resource_dir()?.join("runtime");
-    let config = if resources.join("python-mlx/bin/python3").exists() {
+    let config = if !cfg!(debug_assertions) {
         RuntimeConfig {
             project_root: resources.clone(),
             python_mlx: resources.join("python-mlx/bin/python3"),
-            python_f5: if resources.join("python-f5/bin/python3").exists() { resources.join("python-f5/bin/python3") } else { repository.join(".venv-f5/bin/python") },
+            python_f5: resources.join("python-f5/bin/python3"),
             ffmpeg: resources.join("bin/ffmpeg"),
         }
     } else {
@@ -90,7 +113,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| { app.manage(configure(app.handle())?); Ok(()) })
-        .invoke_handler(tauri::generate_handler![desktop_api, read_audio, export_experiment, open_model_docs])
+        .invoke_handler(tauri::generate_handler![desktop_api, read_audio, export_experiment, save_narration, open_model_docs])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) { window.app_handle().exit(0); }
         })

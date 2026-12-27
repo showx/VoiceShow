@@ -159,6 +159,8 @@ impl ModelManager {
             .env("PATH", path)
             .env("PYTHONPATH", &self.config.project_root)
             .env_remove("PYTHONHOME")
+            // A signed .app must stay unchanged after running the workers.
+            .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("PYTHONUNBUFFERED", "1")
             .env("PYTHONUTF8", "1")
             .env("PYTORCH_ENABLE_MPS_FALLBACK", "1")
